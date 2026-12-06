@@ -100,7 +100,7 @@ onSnapshot(ATELIERS_DOC, (snap) => {
     if (document.getElementById('ateliers-list-area')) {
       const ae = document.activeElement;
       if (!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT') && document.getElementById('admin-panel-area').contains(ae))) renderAteliersList();
-    } else if (typeof renderAdmin === 'function' && window._isAdmin) renderAdmin();
+    } else if (typeof renderAdmin === 'function' && window._isAdmin && !document.getElementById('export-area')) renderAdmin();
   } catch(e) {}
 });
 
@@ -109,7 +109,7 @@ onSnapshot(ADMIN_DOC, (snap) => {
   if (!snap.exists()) return;
   window._siteLocked = snap.data().locked || false;
   if (typeof updateLockBanner === 'function') updateLockBanner();
-  if (typeof renderAdmin === 'function' && window._isAdmin && !document.getElementById('ateliers-list-area')) renderAdmin();
+  if (typeof renderAdmin === 'function' && window._isAdmin && !document.getElementById('ateliers-list-area') && !document.getElementById('export-area')) renderAdmin();
 });
 
 // Real-time sync scores (un document par gymnaste)
@@ -649,6 +649,11 @@ function renderAdmin() {
       <div class="admin-title">🏋️ Gestion des ateliers</div>
       <div class="admin-desc">Définissez les agrès et ateliers qui apparaîtront dans la notation de chaque gymnaste.</div>
       <button class="btn-sm btn-blue" style="width:100%;padding:12px" onclick="showAteliersPage()">⚙️ Gérer les ateliers</button>
+    </div>
+    <div class="admin-card">
+      <div class="admin-title">📥 Extraction des résultats (Calc)</div>
+      <div class="admin-desc">Télécharge un fichier LibreOffice Calc (.ods) : nom, prénom, année d'âge, points, classement. Choix du niveau, des années d'âge et de l'agrès.</div>
+      <button class="btn-sm btn-blue" style="width:100%;padding:12px" onclick="showExportPage()">📥 Extraire les résultats</button>
     </div>
     <div class="admin-card">
       <button class="btn-sm btn-outline" style="width:100%;padding:10px" onclick="adminLogout()">Se déconnecter</button>
@@ -1612,6 +1617,170 @@ function exportCSV() {
   const blob = new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8;'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href=url; a.download='agirs-notation.csv'; a.click();
+}
+
+// ══════════════════════════════════════════════════
+// EXTRACTION DES RÉSULTATS VERS CALC (.ods)
+// ══════════════════════════════════════════════════
+window._exp = window._exp || { niveau:'__all', parNiveau:false, ages:[], parAge:false, agres:'total', nonNotes:false };
+
+function showExportPage() {
+  const all = allGymnasts();
+  const nivs = [...new Set(all.map(g => g.teamNiveau))];
+  const years = [...new Set(all.map(g => normalizeAnnee(g.annee)).filter(y => y !== null))].sort((a,b)=>b-a);
+  const e = window._exp;
+  e.ages = e.ages.filter(y => years.includes(y));
+  const nivOpts = [['__all','Tous les niveaux']].concat(nivs.filter(Boolean).map(n => [n,n]));
+  if (nivs.includes('') && nivs.length > 1) nivOpts.push(['__none','Sans niveau']);
+  if (!nivOpts.some(o => o[0] === e.niveau)) e.niveau = '__all';
+  const agresOpts = [...document.getElementById('res-agres').options].map(o => [o.value, o.text]);
+  document.getElementById('admin-panel-area').innerHTML = `
+    <div id="export-area">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+      <button class="btn-sm btn-outline" onclick="renderAdmin()">← Retour Admin</button>
+      <div class="section-title" style="margin-bottom:0">Extraction Calc</div>
+    </div>
+    <div class="section-sub">Fichier tableur LibreOffice Calc (.ods) : Nom, Prénom, Année d'âge, Points, Classement.</div>
+    <div class="admin-card">
+      <div class="param-row">
+        <div class="param-label">Niveau</div>
+        <select class="param-select" onchange="_exp.niveau=this.value">
+          ${nivOpts.map(([v,l]) => `<option value="${esc(v)}" ${v===e.niveau?'selected':''}>${esc(l)}</option>`).join('')}
+        </select>
+      </div>
+      <label class="param-row" style="justify-content:flex-start;cursor:pointer">
+        <input type="checkbox" ${e.parNiveau?'checked':''} onchange="_exp.parNiveau=this.checked">
+        <span class="param-label">Un classement (onglet) par niveau</span>
+      </label>
+      <div class="param-row">
+        <div class="param-label">Agrès concerné</div>
+        <select class="param-select" onchange="_exp.agres=this.value">
+          ${agresOpts.map(([v,l]) => `<option value="${esc(v)}" ${v===e.agres?'selected':''}>${esc(l)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="param-label" style="margin:10px 0 6px">Années d'âge (aucune cochée = toutes)</div>
+      <div class="age-tags" style="flex-wrap:wrap">
+        ${years.map(y => `<label class="age-tag" style="cursor:pointer;${e.ages.includes(y)?'':'background:var(--bg);color:var(--text2)'}">
+          <input type="checkbox" style="margin:0" ${e.ages.includes(y)?'checked':''} onchange="toggleExportAge(${y}, this.checked)"> ${y}</label>`).join('') || '<span style="font-size:12px;color:var(--text2)">Aucune année d\'âge renseignée</span>'}
+      </div>
+      <label class="param-row" style="justify-content:flex-start;cursor:pointer;margin-top:10px">
+        <input type="checkbox" ${e.parAge?'checked':''} onchange="_exp.parAge=this.checked">
+        <span class="param-label">Un classement (onglet) par année d'âge</span>
+      </label>
+      <label class="param-row" style="justify-content:flex-start;cursor:pointer">
+        <input type="checkbox" ${e.nonNotes?'checked':''} onchange="_exp.nonNotes=this.checked">
+        <span class="param-label">Inclure les gymnastes non notés (en fin de liste, sans classement)</span>
+      </label>
+      <button class="btn-sm btn-blue" style="width:100%;padding:12px;margin-top:8px" onclick="exportResultsODS()">📥 Télécharger le fichier Calc</button>
+    </div>
+    </div>`;
+}
+
+function toggleExportAge(y, on) {
+  const e = window._exp;
+  e.ages = on ? [...new Set(e.ages.concat(y))].sort((a,b)=>b-a) : e.ages.filter(x => x !== y);
+  showExportPage();
+}
+
+function buildExportSheets() {
+  const e = window._exp;
+  let all = allGymnasts();
+  if (e.niveau === '__none') all = all.filter(g => g.teamNiveau === '');
+  else if (e.niveau !== '__all') all = all.filter(g => g.teamNiveau === e.niveau);
+  if (e.ages.length) all = all.filter(g => e.ages.includes(normalizeAnnee(g.annee)));
+  const agresLbl = e.agres === 'total' ? '' : ' – ' + ([...document.getElementById('res-agres').options].find(o => o.value === e.agres)||{text:e.agres}).text;
+
+  let groups = [{ name: e.niveau === '__all' ? 'Classement' : (e.niveau === '__none' ? 'Sans niveau' : e.niveau), list: all }];
+  if (e.parNiveau) {
+    groups = [...new Set(all.map(g => g.teamNiveau))].map(n => ({ name: nivLabel(n), list: all.filter(g => g.teamNiveau === n) }));
+  }
+  if (e.parAge) {
+    const yrs = e.ages.length ? e.ages : [...new Set(all.map(g => normalizeAnnee(g.annee)))].sort((a,b)=>(b??0)-(a??0));
+    groups = groups.flatMap(gr => yrs.map(y => ({
+      name: (groups.length > 1 || e.niveau !== '__all' ? gr.name + ' ' : '') + (y === null ? 'Sans année' : y),
+      list: gr.list.filter(g => normalizeAnnee(g.annee) === y)
+    })));
+  }
+  return groups.filter(gr => gr.list.length).map(gr => {
+    const items = gr.list.map(g => ({ nom:(g.nom||'').trim(), prenom:(g.prenom||'').trim(), annee:normalizeAnnee(g.annee),
+      score: Math.round(gymScore(g, e.agres)*100)/100 }));
+    const ranked = sortedWithRank(items.filter(x => x.score > 0));
+    const rest = e.nonNotes ? items.filter(x => !(x.score > 0)).map(x => ({...x, rank:null, score:null})) : [];
+    return { name: gr.name + agresLbl, rows: ranked.concat(rest) };
+  }).filter(s => s.rows.length);
+}
+
+function exportResultsODS() {
+  const sheets = buildExportSheets();
+  if (!sheets.length) { toast('Aucun résultat pour ces critères', true); return; }
+  const x = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const used = new Set();
+  const sheetName = n => {
+    let b = String(n).replace(/[\[\]*?:\/\\']/g,' ').trim().slice(0,31) || 'Feuille', s = b, i = 2;
+    while (used.has(s.toLowerCase())) s = b.slice(0,27) + ' (' + (i++) + ')';
+    used.add(s.toLowerCase()); return s;
+  };
+  const str = v => `<table:table-cell office:value-type="string"><text:p>${x(v)}</text:p></table:table-cell>`;
+  const num = v => (v === null || v === undefined) ? '<table:table-cell/>' :
+    `<table:table-cell office:value-type="float" office:value="${v}"><text:p>${String(v).replace('.',',')}</text:p></table:table-cell>`;
+  const tables = sheets.map(s => `<table:table table:name="${x(sheetName(s.name))}">
+<table:table-column table:style-name="c1"/><table:table-column table:style-name="c2"/><table:table-column table:style-name="c3" table:number-columns-repeated="3"/>
+<table:table-row>${['Nom','Prénom',"Année d'âge",'Points','Classement'].map(h => `<table:table-cell table:style-name="h" office:value-type="string"><text:p>${x(h)}</text:p></table:table-cell>`).join('')}</table:table-row>
+${s.rows.map(r => `<table:table-row>${str(r.nom)}${str(r.prenom)}${num(r.annee)}${num(r.score)}${num(r.rank)}</table:table-row>`).join('\n')}
+</table:table>`).join('\n');
+  const content = `<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2">
+<office:automatic-styles>
+<style:style style:name="c1" style:family="table-column"><style:table-column-properties style:column-width="5cm"/></style:style>
+<style:style style:name="c2" style:family="table-column"><style:table-column-properties style:column-width="4cm"/></style:style>
+<style:style style:name="c3" style:family="table-column"><style:table-column-properties style:column-width="2.8cm"/></style:style>
+<style:style style:name="h" style:family="table-cell"><style:table-cell-properties fo:background-color="#d9e2f3"/><style:text-properties fo:font-weight="bold"/></style:style>
+</office:automatic-styles>
+<office:body><office:spreadsheet>
+${tables}
+</office:spreadsheet></office:body></office:document-content>`;
+  const manifest = `<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+<manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>`;
+  const blob = _zipStore([
+    ['mimetype', 'application/vnd.oasis.opendocument.spreadsheet'],
+    ['META-INF/manifest.xml', manifest],
+    ['content.xml', content]
+  ], 'application/vnd.oasis.opendocument.spreadsheet');
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  a.download = `resultats-agirs-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}h${p(d.getMinutes())}.ods`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('📥 Fichier Calc généré (' + sheets.length + ' onglet' + (sheets.length>1?'s':'') + ')');
+}
+
+// Archive ZIP sans compression (suffisant pour un .ods)
+function _zipStore(files, mime) {
+  const enc = new TextEncoder();
+  const crcT = window._crcT || (window._crcT = Array.from({length:256}, (_, n) => { let c = n; for (let k=0;k<8;k++) c = c&1 ? 0xEDB88320^(c>>>1) : c>>>1; return c>>>0; }));
+  const crc = b => { let c = 0xFFFFFFFF; for (let i=0;i<b.length;i++) c = crcT[(c^b[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; };
+  const parts = [], central = []; let off = 0;
+  for (const [name, data] of files) {
+    const nb = enc.encode(name), db = enc.encode(data), c = crc(db);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint16(8,0,true);
+    h.setUint32(14,c,true); h.setUint32(18,db.length,true); h.setUint32(22,db.length,true); h.setUint16(26,nb.length,true);
+    parts.push(h, nb, db);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true); ch.setUint16(4,20,true); ch.setUint16(6,20,true); ch.setUint16(8,0x0800,true);
+    ch.setUint32(16,c,true); ch.setUint32(20,db.length,true); ch.setUint32(24,db.length,true); ch.setUint16(28,nb.length,true); ch.setUint32(42,off,true);
+    central.push(ch, nb);
+    off += 30 + nb.length + db.length;
+  }
+  const csize = central.reduce((s,b) => s + b.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,files.length,true); end.setUint16(10,files.length,true);
+  end.setUint32(12,csize,true); end.setUint32(16,off,true);
+  return new Blob([...parts, ...central, end], {type: mime});
 }
 
 // ══════════════════════════════════════════════════
