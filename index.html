@@ -652,7 +652,7 @@ function renderAdmin() {
     </div>
     <div class="admin-card">
       <div class="admin-title">📥 Extraction des résultats (Calc)</div>
-      <div class="admin-desc">Télécharge un fichier LibreOffice Calc (.ods) : nom, prénom, année d'âge, points, classement. Choix du niveau, des années d'âge et de l'agrès.</div>
+      <div class="admin-desc">Télécharge un fichier Calc (.ods) des classements, comme sur la page Résultats : individuel ou équipe, tout confondu ou par année d'âge (une ou plusieurs), par niveau et par agrès.</div>
       <button class="btn-sm btn-blue" style="width:100%;padding:12px" onclick="showExportPage()">📥 Extraire les résultats</button>
     </div>
     <div class="admin-card">
@@ -1622,7 +1622,14 @@ function exportCSV() {
 // ══════════════════════════════════════════════════
 // EXTRACTION DES RÉSULTATS VERS CALC (.ods)
 // ══════════════════════════════════════════════════
-window._exp = window._exp || { niveau:'__all', parNiveau:false, ages:[], parAge:false, agres:'total', nonNotes:false };
+window._exp = window._exp || { type:'indiv-age', niveau:'__all', parNiveau:false, ages:[], agres:'total', topN:4, nonNotes:false };
+
+const EXPORT_TYPES = [
+  ['indiv-global', 'Individuel – Tout confondu'],
+  ['indiv-age',    "Individuel – Par année d'âge"],
+  ['equipe-global','Équipe – Tout confondu'],
+  ['equipe-age',   "Équipe – Par année d'âge"]
+];
 
 function showExportPage() {
   const all = allGymnasts();
@@ -1634,14 +1641,21 @@ function showExportPage() {
   if (nivs.includes('') && nivs.length > 1) nivOpts.push(['__none','Sans niveau']);
   if (!nivOpts.some(o => o[0] === e.niveau)) e.niveau = '__all';
   const agresOpts = [...document.getElementById('res-agres').options].map(o => [o.value, o.text]);
+  const isEquipe = e.type.startsWith('equipe');
   document.getElementById('admin-panel-area').innerHTML = `
     <div id="export-area">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
       <button class="btn-sm btn-outline" onclick="renderAdmin()">← Retour Admin</button>
-      <div class="section-title" style="margin-bottom:0">Extraction Calc</div>
+      <div class="section-title" style="margin-bottom:0">Extraction des résultats</div>
     </div>
-    <div class="section-sub">Fichier tableur LibreOffice Calc (.ods) : Nom, Prénom, Année d'âge, Points, Classement.</div>
+    <div class="section-sub">Fichier tableur LibreOffice Calc (.ods), aussi lisible par Excel. Ex aequo : même place, le suivant prend la place d'après (1, 1, 2).</div>
     <div class="admin-card">
+      <div class="param-row">
+        <div class="param-label">Type de classement</div>
+        <select class="param-select" onchange="_exp.type=this.value;showExportPage()">
+          ${EXPORT_TYPES.map(([v,l]) => `<option value="${v}" ${v===e.type?'selected':''}>${esc(l)}</option>`).join('')}
+        </select>
+      </div>
       <div class="param-row">
         <div class="param-label">Niveau</div>
         <select class="param-select" onchange="_exp.niveau=this.value">
@@ -1650,7 +1664,7 @@ function showExportPage() {
       </div>
       <label class="param-row" style="justify-content:flex-start;cursor:pointer">
         <input type="checkbox" ${e.parNiveau?'checked':''} onchange="_exp.parNiveau=this.checked">
-        <span class="param-label">Un classement (onglet) par niveau</span>
+        <span class="param-label">Un onglet par niveau</span>
       </label>
       <div class="param-row">
         <div class="param-label">Agrès concerné</div>
@@ -1658,19 +1672,19 @@ function showExportPage() {
           ${agresOpts.map(([v,l]) => `<option value="${esc(v)}" ${v===e.agres?'selected':''}>${esc(l)}</option>`).join('')}
         </select>
       </div>
-      <div class="param-label" style="margin:10px 0 6px">Années d'âge (aucune cochée = toutes)</div>
+      ${isEquipe ? `<div class="param-row">
+        <div class="param-label">Notes retenues par équipe (Top)</div>
+        <input class="param-input" type="number" min="1" max="10" value="${e.topN}" onchange="_exp.topN=Math.max(1,parseInt(this.value)||4)">
+      </div>` : ''}
+      <div class="param-label" style="margin:10px 0 6px">Années d'âge${e.type.endsWith('-age') ? ' (un onglet par année cochée' : ' (filtre'}, aucune cochée = toutes)</div>
       <div class="age-tags" style="flex-wrap:wrap">
         ${years.map(y => `<label class="age-tag" style="cursor:pointer;${e.ages.includes(y)?'':'background:var(--bg);color:var(--text2)'}">
           <input type="checkbox" style="margin:0" ${e.ages.includes(y)?'checked':''} onchange="toggleExportAge(${y}, this.checked)"> ${y}</label>`).join('') || '<span style="font-size:12px;color:var(--text2)">Aucune année d\'âge renseignée</span>'}
       </div>
-      <label class="param-row" style="justify-content:flex-start;cursor:pointer;margin-top:10px">
-        <input type="checkbox" ${e.parAge?'checked':''} onchange="_exp.parAge=this.checked">
-        <span class="param-label">Un classement (onglet) par année d'âge</span>
-      </label>
-      <label class="param-row" style="justify-content:flex-start;cursor:pointer">
+      ${!isEquipe ? `<label class="param-row" style="justify-content:flex-start;cursor:pointer;margin-top:10px">
         <input type="checkbox" ${e.nonNotes?'checked':''} onchange="_exp.nonNotes=this.checked">
         <span class="param-label">Inclure les gymnastes non notés (en fin de liste, sans classement)</span>
-      </label>
+      </label>` : ''}
       <button class="btn-sm btn-blue" style="width:100%;padding:12px;margin-top:8px" onclick="exportResultsODS()">📥 Télécharger le fichier Calc</button>
     </div>
     </div>`;
@@ -1682,31 +1696,56 @@ function toggleExportAge(y, on) {
   showExportPage();
 }
 
+// Classement « dense » : 1, 1, 2, 3…
+function denseRank(arr) {
+  arr.sort((a,b) => b.score - a.score);
+  let rank = 0, prev = null;
+  return arr.map(it => { if (it.score !== prev) { rank++; prev = it.score; } return {...it, rank}; });
+}
+
 function buildExportSheets() {
   const e = window._exp;
+  const r2 = v => Math.round(v*100)/100;
   let all = allGymnasts();
   if (e.niveau === '__none') all = all.filter(g => g.teamNiveau === '');
   else if (e.niveau !== '__all') all = all.filter(g => g.teamNiveau === e.niveau);
   if (e.ages.length) all = all.filter(g => e.ages.includes(normalizeAnnee(g.annee)));
   const agresLbl = e.agres === 'total' ? '' : ' – ' + ([...document.getElementById('res-agres').options].find(o => o.value === e.agres)||{text:e.agres}).text;
 
-  let groups = [{ name: e.niveau === '__all' ? 'Classement' : (e.niveau === '__none' ? 'Sans niveau' : e.niveau), list: all }];
-  if (e.parNiveau) {
-    groups = [...new Set(all.map(g => g.teamNiveau))].map(n => ({ name: nivLabel(n), list: all.filter(g => g.teamNiveau === n) }));
-  }
-  if (e.parAge) {
+  let groups = [{ name: e.niveau === '__all' ? (e.type.startsWith('equipe') ? 'Équipes' : 'Classement') : (e.niveau === '__none' ? 'Sans niveau' : e.niveau), list: all }];
+  if (e.parNiveau) groups = [...new Set(all.map(g => g.teamNiveau))].map(n => ({ name: nivLabel(n), list: all.filter(g => g.teamNiveau === n) }));
+  if (e.type.endsWith('-age')) {
     const yrs = e.ages.length ? e.ages : [...new Set(all.map(g => normalizeAnnee(g.annee)))].sort((a,b)=>(b??0)-(a??0));
+    const prefix = groups.length > 1 || e.niveau !== '__all';
     groups = groups.flatMap(gr => yrs.map(y => ({
-      name: (groups.length > 1 || e.niveau !== '__all' ? gr.name + ' ' : '') + (y === null ? 'Sans année' : y),
+      name: (prefix ? gr.name + ' ' : '') + (y === null ? 'Sans année' : y),
       list: gr.list.filter(g => normalizeAnnee(g.annee) === y)
     })));
   }
-  return groups.filter(gr => gr.list.length).map(gr => {
-    const items = gr.list.map(g => ({ nom:(g.nom||'').trim(), prenom:(g.prenom||'').trim(), annee:normalizeAnnee(g.annee),
-      score: Math.round(gymScore(g, e.agres)*100)/100 }));
-    const ranked = sortedWithRank(items.filter(x => x.score > 0));
-    const rest = e.nonNotes ? items.filter(x => !(x.score > 0)).map(x => ({...x, rank:null, score:null})) : [];
-    return { name: gr.name + agresLbl, rows: ranked.concat(rest) };
+
+  if (e.type.startsWith('indiv')) {
+    const head = ['Nom','Prénom',"Année d'âge",'Score','Classement'];
+    return groups.filter(gr => gr.list.length).map(gr => {
+      const items = gr.list.map(g => ({ nom:(g.nom||'').trim(), prenom:(g.prenom||'').trim(), annee:normalizeAnnee(g.annee), score:r2(gymScore(g, e.agres)) }));
+      const ranked = denseRank(items.filter(x => x.score > 0));
+      const rest = e.nonNotes ? items.filter(x => !(x.score > 0)) : [];
+      const rows = ranked.map(x => [x.nom, x.prenom, x.annee, x.score, x.rank])
+        .concat(rest.map(x => [x.nom, x.prenom, x.annee, null, 'Non noté']));
+      return { name: gr.name + agresLbl, head, rows };
+    }).filter(s => s.rows.length);
+  }
+
+  const topN = e.topN || 4;
+  const head = ['Équipe','Score équipe','Classement','Notes retenues (Top ' + topN + ')','Gymnastes notés'];
+  return groups.map(gr => {
+    const byTeam = {};
+    for (const g of gr.list) (byTeam[g.teamName] = byTeam[g.teamName] || []).push(r2(gymScore(g, e.agres)));
+    const teams = Object.entries(byTeam).map(([name, sc]) => {
+      const top = sc.filter(v => v > 0).sort((a,b)=>b-a).slice(0, topN);
+      return { name:(name||'').trim(), score:r2(top.reduce((s,v)=>s+v,0)), top, n:sc.filter(v => v > 0).length };
+    }).filter(t => t.score > 0);
+    const rows = denseRank(teams).map(t => [t.name, t.score, t.rank, t.top.map(v => String(v).replace('.',',')).join(' + '), t.n]);
+    return { name: gr.name + agresLbl, head, rows };
   }).filter(s => s.rows.length);
 }
 
@@ -1723,10 +1762,11 @@ function exportResultsODS() {
   const str = v => `<table:table-cell office:value-type="string"><text:p>${x(v)}</text:p></table:table-cell>`;
   const num = v => (v === null || v === undefined) ? '<table:table-cell/>' :
     `<table:table-cell office:value-type="float" office:value="${v}"><text:p>${String(v).replace('.',',')}</text:p></table:table-cell>`;
+  const cell = v => (typeof v === 'number') ? num(v) : (v === null || v === undefined ? '<table:table-cell/>' : str(v));
   const tables = sheets.map(s => `<table:table table:name="${x(sheetName(s.name))}">
 <table:table-column table:style-name="c1"/><table:table-column table:style-name="c2"/><table:table-column table:style-name="c3" table:number-columns-repeated="3"/>
-<table:table-row>${['Nom','Prénom',"Année d'âge",'Points','Classement'].map(h => `<table:table-cell table:style-name="h" office:value-type="string"><text:p>${x(h)}</text:p></table:table-cell>`).join('')}</table:table-row>
-${s.rows.map(r => `<table:table-row>${str(r.nom)}${str(r.prenom)}${num(r.annee)}${num(r.score)}${num(r.rank)}</table:table-row>`).join('\n')}
+<table:table-row>${s.head.map(h => `<table:table-cell table:style-name="h" office:value-type="string"><text:p>${x(h)}</text:p></table:table-cell>`).join('')}</table:table-row>
+${s.rows.map(r => `<table:table-row>${r.map(cell).join('')}</table:table-row>`).join('\n')}
 </table:table>`).join('\n');
   const content = `<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.2">
